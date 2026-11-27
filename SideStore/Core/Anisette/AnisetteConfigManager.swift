@@ -6,7 +6,7 @@
 //
 
 import Foundation
-import AnisetteKit
+import CryptoKit
 import SideSign
 
 public struct AnisetteConfig: Codable, Equatable {
@@ -195,7 +195,7 @@ public actor AnisetteConfigManager {
     public func makeRequestHeaders() -> AnisetteRequestHeaders {
         let config = loadConfig()
         let resolvedDevID = (config.customDeviceID?.isEmpty == false ? config.customDeviceID : nil) ?? resolveDeviceIdentifier().uuidString.uppercased()
-        let resolvedLU = (config.customLocalUserID?.isEmpty == false ? config.customLocalUserID : nil) ?? Data(resolvedDevID.utf8).base64EncodedString()
+        let resolvedLU = (config.customLocalUserID?.isEmpty == false ? config.customLocalUserID : nil) ?? Self.sha256HexUpper(resolvedDevID)
         let resolvedRinfo = (config.customRoutingInfo?.isEmpty == false ? config.customRoutingInfo : nil) ?? "33883392"
         return AnisetteRequestHeaders().with {
             $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
@@ -207,6 +207,11 @@ public actor AnisetteConfigManager {
             if let tz = config.customTimeZone, !tz.isEmpty { $0.timeZone = tz }
             if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }
         }
+    }
+
+    public static func sha256HexUpper(_ value: String) -> String {
+        let digest = SHA256.hash(data: Data(value.utf8))
+        return digest.map { String(format: "%02X", $0) }.joined()
     }
 
     public func resolvedXcodeVersion() async -> String {

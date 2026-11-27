@@ -2,7 +2,7 @@ name: Nightly SideStore Build
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, local]
     paths-ignore:
       - '**.md'
       - 'LICENSE'
@@ -292,11 +292,12 @@ jobs:
           github.repository == 'lekhanh9/SideStore'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: nightly-fork-16
-          name: "Nightly Fork 16"
+          tag_name: ${{ github.ref_name == 'local' && 'nightly-local' || 'nightly-fork-16' }}
+          name: ${{ github.ref_name == 'local' && 'Nightly Local (AnisetteToolkit)' || 'Nightly Fork 16' }}
           body: |
-            Fork build (iOS 16), patched minimuxer, and patched AnisetteKit/SideSign.
+            Fork build (iOS 16), patched minimuxer, and AnisetteToolkit/SideSign (zero-JIT Unicorn TCI).
 
+            Branch: ${{ github.ref_name }}
             Commit: ${{ env.SHORT_COMMIT }}
             Version: ${{ env.MARKETING_VERSION }}
           prerelease: true

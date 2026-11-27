@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import AnisetteKit
 import SideSign
 
 public actor OnDeviceAnisetteManager {
@@ -73,21 +72,19 @@ public actor OnDeviceAnisetteManager {
             headers: headers
         )
 
-        // Explicitly guarantee that the returned AnisetteData carries the resolved clientInfo and userAgent (needs proper testing)
-        if let targetClientInfo = headers.clientInfo, !targetClientInfo.isEmpty {
+        // Preserve Apple GrandSlam routingInfo when returned by CoreADI, otherwise fall back cleanly
+        if let targetClientInfo = headers.clientInfo, !targetClientInfo.isEmpty, anisetteData.clientInfo.isEmpty {
             anisetteData.clientInfo = targetClientInfo
         }
-        if let targetUserAgent = headers.userAgent, !targetUserAgent.isEmpty {
+        if let targetUserAgent = headers.userAgent, !targetUserAgent.isEmpty, anisetteData.userAgent.isEmpty {
             anisetteData.userAgent = targetUserAgent
         }
-        if let targetRouting = headers.routingInfo, !targetRouting.isEmpty {
-            anisetteData.routingInfo = targetRouting
-        } else if anisetteData.routingInfo.isEmpty {
-            anisetteData.routingInfo = "33883392"
+        if anisetteData.routingInfo.isEmpty {
+            anisetteData.routingInfo = (headers.routingInfo?.isEmpty == false ? headers.routingInfo! : "33883392")
         }
         if anisetteData.localUserID.isEmpty || anisetteData.localUserID.contains("0000000000") {
             let devID = anisetteData.deviceID.isEmpty ? identifierUUID.uuidString.uppercased() : anisetteData.deviceID
-            anisetteData.localUserID = Data(devID.utf8).base64EncodedString()
+            anisetteData.localUserID = AnisetteConfigManager.sha256HexUpper(devID)
         }
 
         if let freshBlob = newAdiPb {

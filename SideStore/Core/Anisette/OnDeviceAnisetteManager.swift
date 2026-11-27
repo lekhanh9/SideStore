@@ -84,7 +84,7 @@ public actor OnDeviceAnisetteManager {
         }
         if anisetteData.localUserID.isEmpty || anisetteData.localUserID.contains("0000000000") {
             let devID = anisetteData.deviceID.isEmpty ? identifierUUID.uuidString.uppercased() : anisetteData.deviceID
-            anisetteData.localUserID = AnisetteConfigManager.sha256HexUpper(devID)
+            anisetteData.localUserID = Data(devID.utf8).base64EncodedString()
         }
 
         if let freshBlob = newAdiPb {
@@ -92,7 +92,7 @@ public actor OnDeviceAnisetteManager {
             debugLog("[OnDeviceAnisetteManager] [Fetch] Fresh local provisioning completed -> saved new adi.pb (\(freshBlob.count) bytes) to Keychain")
         }
 
-        debugLog("[OnDeviceAnisetteManager] [Fetch] SUCCESS: AnisetteData generated successfully. ClientInfo: \(anisetteData.clientInfo), UserAgent: \(anisetteData.userAgent)")
+        debugLog("[OnDeviceAnisetteManager] [Fetch] SUCCESS: AnisetteData generated successfully. ClientInfo: \(anisetteData.clientInfo), UserAgent: \(anisetteData.userAgent), RINFO: \(anisetteData.routingInfo)")
         return anisetteData
     }
 }

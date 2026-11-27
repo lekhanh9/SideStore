@@ -263,7 +263,8 @@ class DeveloperPortalProxyWithAuth: DeveloperPortalProxy {
             xcodeVersion: xcodeVersion,
             machinePassword: machinePassword,
             accountRepairHandler: accountRepairHandler,
-            verificationHandler: verificationHandler
+            verificationHandler: verificationHandler,
+            anisetteRefresher: { try await AnisetteProvider.fetch() }
         )
         return (authSession.account, authSession.session)
     }

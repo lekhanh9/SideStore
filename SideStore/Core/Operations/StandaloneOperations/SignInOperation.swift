@@ -169,8 +169,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
             }
         )
         
-        AuthManager.shared.adsid = session.dsid
-        AuthManager.shared.xcodeToken = session.authToken
+        AuthManager.shared.persistSession(session)
         AuthManager.shared.currentAppleID = appleID
         AuthManager.shared.password = password
         

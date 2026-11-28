@@ -47,7 +47,21 @@ public actor OnDeviceAnisetteManager {
 
         let identifierUUID = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
         var headers = await AnisetteConfigManager.shared.makeRequestHeaders()
-        // Never inject a remote server's routingInfo into on-device CoreADI unless explicitly configured by user.
+        // Never inject remote Mac defaults into on-device iOS CoreADI unless explicitly overridden by user:
+        // Phase 1 (provisioning + init/complete/2FA) MUST match native iOS `adid` (`detected.clientInfo`),
+        // while Phase 2 (`apptokens` + Developer Portal) automatically switches to Mac inside SideSign.
+        if UserDefaults.standard.customAnisetteClientInfo?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            headers.clientInfo = nil
+        } else if let rawCI = headers.clientInfo {
+            headers.clientInfo = rawCI
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+        if UserDefaults.standard.customAnisetteUserAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            headers.userAgent = nil
+        }
         if UserDefaults.standard.customAnisetteRoutingInfo?.isEmpty != false {
             headers.routingInfo = nil
         }

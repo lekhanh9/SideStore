@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import SideSign
 
 private let appGroupsLock = NSLock()
 private nonisolated(unsafe) var appGroupsCache: [URL: (modDate: Date?, groups: [String])] = [:]
@@ -82,8 +81,7 @@ public extension Bundle
             }
 
             let groups: [String] = {
-                guard let rawEntitlements = try? MachOParser.entitlements(at: execURL),
-                      let data = rawEntitlements.data(using: .utf8),
+                guard let data = Self.extractEmbeddedEntitlementsXMLData(at: execURL),
                       let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
                       let appGroups = plist["com.apple.security.application-groups"] as? [String] else {
                     return []
@@ -113,5 +111,85 @@ public extension String {
         let matchesAltStoreBundle = !altstoreID.isEmpty && self.contains(altstoreID)
         
         return matchesActiveBundle || matchesAltStoreBundle
+    }
+}
+
+
+private extension Bundle {
+    static func extractEmbeddedEntitlementsXMLData(at url: URL) -> Data? {
+        guard let fileData = try? Data(contentsOf: url), fileData.count >= 32 else {
+            return nil
+        }
+
+        func readU32LE(_ data: Data, at offset: Int) -> UInt32 {
+            data.withUnsafeBytes { raw in
+                UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+            }
+        }
+        func readU32BE(_ data: Data, at offset: Int) -> UInt32 {
+            data.withUnsafeBytes { raw in
+                UInt32(bigEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+            }
+        }
+
+        let slice: Data = {
+            let magicBE = readU32BE(fileData, at: 0)
+            if magicBE == 0xCAFE_BABE {
+                let nfat = Int(readU32BE(fileData, at: 4))
+                guard nfat > 0, fileData.count >= 8 + nfat * 20 else { return fileData }
+                var fallback: Data?
+                for i in 0..<nfat {
+                    let base = 8 + i * 20
+                    let cpuType = readU32BE(fileData, at: base)
+                    let off = Int(readU32BE(fileData, at: base + 8))
+                    let size = Int(readU32BE(fileData, at: base + 12))
+                    guard off >= 0, off + size <= fileData.count else { continue }
+                    let candidate = fileData.subdata(in: off..<(off + size))
+                    if fallback == nil { fallback = candidate }
+                    if cpuType == 0x0100_000C { return candidate }
+                }
+                return fallback ?? fileData
+            }
+            return fileData
+        }()
+
+        guard slice.count >= 32, readU32LE(slice, at: 0) == 0xFEED_FACF else {
+            return nil
+        }
+
+        let ncmds = Int(readU32LE(slice, at: 16))
+        let sizeofcmds = Int(readU32LE(slice, at: 20))
+        let maxCmdOffset = min(slice.count, 32 + sizeofcmds)
+        var offset = 32
+
+        for _ in 0..<ncmds {
+            guard offset + 8 <= maxCmdOffset else { break }
+            let cmd = readU32LE(slice, at: offset)
+            let cmdsize = Int(readU32LE(slice, at: offset + 4))
+            guard cmdsize >= 8, offset + cmdsize <= maxCmdOffset else { break }
+
+            if cmd == 0x1D, cmdsize >= 16 { // LC_CODE_SIGNATURE
+                let sigOff = Int(readU32LE(slice, at: offset + 8))
+                let sigSize = Int(readU32LE(slice, at: offset + 12))
+                guard sigOff >= 0, sigSize >= 12, sigOff + sigSize <= slice.count else { return nil }
+                guard readU32BE(slice, at: sigOff) == 0xFADE_0CC0 else { return nil }
+                let count = Int(readU32BE(slice, at: sigOff + 8))
+                guard sigOff + 12 + count * 8 <= sigOff + sigSize else { return nil }
+                for idx in 0..<count {
+                    let entry = sigOff + 12 + idx * 8
+                    let rel = Int(readU32BE(slice, at: entry + 4))
+                    let blobOff = sigOff + rel
+                    guard blobOff + 8 <= sigOff + sigSize else { continue }
+                    let blobMagic = readU32BE(slice, at: blobOff)
+                    let blobLen = Int(readU32BE(slice, at: blobOff + 4))
+                    if blobMagic == 0xFADE_7171, blobLen >= 8, blobOff + blobLen <= sigOff + sigSize {
+                        return slice.subdata(in: (blobOff + 8)..<(blobOff + blobLen))
+                    }
+                }
+                return nil
+            }
+            offset += cmdsize
+        }
+        return nil
     }
 }

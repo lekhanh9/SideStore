@@ -7,7 +7,7 @@
 //
 
 import Foundation
-import CodeSignKit
+import SideSign
 
 private let appGroupsLock = NSLock()
 private nonisolated(unsafe) var appGroupsCache: [URL: (modDate: Date?, groups: [String])] = [:]

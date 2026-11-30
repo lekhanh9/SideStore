@@ -10,15 +10,6 @@
       }
     },
     {
-      "identity": "codesignkit",
-      "kind": "remoteSourceControl",
-      "location": "https://github.com/mahee96/CodeSignKit",
-      "state": {
-        "branch": "main",
-        "revision": "d0c67710fda9a2646b9e829cb2cf443892728371"
-      }
-    },
-    {
       "identity": "keychainaccess",
       "kind": "remoteSourceControl",
       "location": "https://github.com/kishikawakatsumi/KeychainAccess",

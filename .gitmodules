@@ -6,6 +6,6 @@
     branch = backup-pr17-v1
 [submodule "Dependencies/SideSign"]
 	path = Dependencies/SideSign
-	url = https://github.com/lekhanh9/SideSign.git
-	branch = local
+	url = https://github.com/lekhanh9/swsign.git
+	branch = sidestore-compat
 

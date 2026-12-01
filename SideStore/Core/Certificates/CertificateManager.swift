@@ -8,7 +8,6 @@
 
 import Foundation
 import SideSign
-import CodeSignKit
 
 public struct ActiveSigningCertificate: Sendable {
     public let certificate: ALTCertificate

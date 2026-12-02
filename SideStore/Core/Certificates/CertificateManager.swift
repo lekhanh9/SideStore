@@ -181,15 +181,31 @@ public final class CertificateManager: @unchecked Sendable {
         setCertificateMetadata(metadataDict, for: x509.serialNumber)
     }
     
+    private func normalizedSerial(_ serial: String) -> String {
+        let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let stripped = String(trimmed.drop(while: { $0 == "0" }))
+        return stripped.isEmpty ? "0" : stripped
+    }
+
     public func getLocalCertificate(serialNumber: String) -> ALTCertificate? {
-        if let active = self.activeCertificate, active.serialNumber == serialNumber {
+        let targetNorm = normalizedSerial(serialNumber)
+        if let active = self.activeCertificate,
+           normalizedSerial(active.serialNumber) == targetNorm {
             return active.certificate
         }
-        if let data = Keychain.shared[certificateSerial: serialNumber] {
+        let lookupSerial: String
+        if Keychain.shared[certificateSerial: serialNumber] != nil {
+            lookupSerial = serialNumber
+        } else if let matched = getImportedCertificateSerials().first(where: { normalizedSerial($0) == targetNorm }) {
+            lookupSerial = matched
+        } else {
+            return nil
+        }
+        if let data = Keychain.shared[certificateSerial: lookupSerial] {
             if data.isPKCS12 {
-                let savedPassword = getPassword(for: serialNumber)
+                let savedPassword = getPassword(for: lookupSerial)
                 if var cert = try? Self.parse(data, password: savedPassword) {
-                    if let metadata = getCertificateMetadata(for: serialNumber) {
+                    if let metadata = getCertificateMetadata(for: lookupSerial) {
                         cert.machineIdentifier = metadata["machineIdentifier"]
                         cert.machineName = metadata["machineName"]
                         cert.requesterEmail = metadata["requesterEmail"]
@@ -284,15 +300,16 @@ public final class CertificateManager: @unchecked Sendable {
                 ("nil", nil)
             ]
 
-            var signableCert: ALTCertificate?
+            var fallbackCert: ALTCertificate?
+            let targetNorm = serialNumber.isEmpty ? nil : normalizedSerial(serialNumber)
             for (pwdName, password) in possiblePasswords {
                 verboseLog("[CertificateManager] getSignableCertificate: Attempting decryption with password source '\(pwdName)'...")
                 if let cert = try? ALTCertificate(p12Data: data, password: password) {
-                    signableCert = cert
-                    if cert.serialNumber.lowercased() == serialNumber.lowercased() {
+                    if targetNorm == nil || normalizedSerial(cert.serialNumber) == targetNorm {
                         debugLog("[CertificateManager] getSignableCertificate: Decrypted embedded p12 using '\(pwdName)' with matching serial '\(cert.serialNumber)'.")
-                        break
+                        return cert
                     } else {
+                        fallbackCert = cert
                         verboseLog("[CertificateManager] getSignableCertificate: Decrypted embedded p12 using '\(pwdName)', but serial mismatch (certSerial: \(cert.serialNumber), targetSerial: \(serialNumber)).")
                     }
                 } else {
@@ -300,9 +317,9 @@ public final class CertificateManager: @unchecked Sendable {
                 }
             }
 
-            if signableCert != nil || serialNumber.isEmpty {
-                debugLog("[CertificateManager] getSignableCertificate: Returning certificate (serial: '\(signableCert?.serialNumber ?? "nil")', targetSerial: '\(serialNumber)').")
-                return signableCert
+            if serialNumber.isEmpty, let fallbackCert {
+                debugLog("[CertificateManager] getSignableCertificate: Returning certificate (serial: '\(fallbackCert.serialNumber)', targetSerial: '\(serialNumber)').")
+                return fallbackCert
             }
         }
         return nil

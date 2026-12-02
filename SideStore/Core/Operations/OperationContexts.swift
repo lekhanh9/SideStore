@@ -281,7 +281,7 @@ class InstallAppOperationContext: PipelineOperationContext
 
     var overrideSigningCertificate: ALTCertificate?
     var overrideProvisioningProfile: ALTProvisioningProfile?
-    let activeSigningCertificate: ALTCertificate?
+    var activeSigningCertificate: ALTCertificate?
 
     var targetSigningCertificate: ALTCertificate? {
         overrideSigningCertificate ?? activeSigningCertificate

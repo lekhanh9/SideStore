@@ -73,25 +73,72 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                 // resigning branch
                 debugLog("[VerifyCertificateOperation] Running in signing mode (resigning) for '\(appName)'...")
                 
-                let certType = self.context.overrideSigningCertificate != nil ? "Override" : "Active"
-                guard let target = self.context.targetSigningCertificate else {
-                    throw OperationError.invalidParameters("\(certType) certificate is missing.")
-                }
-                
-                var result = await validateCertificate(target.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: signingCertificateSerial)
+                var result: CertificateStatus
                 var description = "Target signing certificate"
                 
-                // If an app-cached serial override (not an explicit profile override) is revoked or expired,
-                // fall back to the current active certificate instead of failing resigning.
-                if self.context.overrideSigningCertificate != nil,
+                if let target = self.context.targetSigningCertificate {
+                    result = await validateCertificate(target.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: signingCertificateSerial)
+                    
+                    // If an app-cached serial override (not an explicit profile override) is revoked or expired,
+                    // fall back to the current active certificate instead of failing resigning.
+                    if self.context.overrideSigningCertificate != nil,
+                       self.context.overrideProvisioningProfile == nil,
+                       let activeCert = self.context.activeSigningCertificate,
+                       normalizedSerial(activeCert.serialNumber) != normalizedSerial(target.serialNumber),
+                       (result == .revoked || result == .expired) {
+                        debugLog("[VerifyCertificateOperation] Override certificate '\(target.serialNumber)' is \(result); falling back to active certificate '\(activeCert.serialNumber)'.")
+                        self.context.overrideSigningCertificate = nil
+                        result = await validateCertificate(activeCert.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: activeCert.serialNumber)
+                        description = "Active signing certificate"
+                    }
+                } else {
+                    result = .revoked
+                }
+                
+                let customTeamCheck = isCustomCertificateActive(for: team)
+                if !customTeamCheck.isCustom,
                    self.context.overrideProvisioningProfile == nil,
-                   let activeCert = self.context.activeSigningCertificate,
-                   normalizedSerial(activeCert.serialNumber) != normalizedSerial(target.serialNumber),
-                   (result == .revoked || result == .expired) {
-                    debugLog("[VerifyCertificateOperation] Override certificate '\(target.serialNumber)' is \(result); falling back to active certificate '\(activeCert.serialNumber)'.")
-                    self.context.overrideSigningCertificate = nil
-                    result = await validateCertificate(activeCert.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: activeCert.serialNumber)
-                    description = "Active signing certificate"
+                   (self.context.targetSigningCertificate == nil || result == .revoked || result == .expired) {
+                    if let recovered = recoverLocalPortalCertificate(from: portalCertificates, preferredSerial: installedAppSerial) {
+                        let recoveredStatus = await validateCertificate(
+                            recovered.x509,
+                            portalCertificateSerials: portalCertificateSerials,
+                            signingCertificateSerial: recovered.serialNumber
+                        )
+                        if case .valid = recoveredStatus {
+                            debugLog("[VerifyCertificateOperation] Recovered active portal signing certificate '\(recovered.serialNumber)' from local keystore.")
+                            try? CertificateManager.shared.setActiveCertificate(recovered)
+                            self.context.overrideSigningCertificate = nil
+                            self.context.activeSigningCertificate = recovered
+                            result = recoveredStatus
+                            description = "Recovered signing certificate"
+                        }
+                    }
+                    
+                    if self.context.targetSigningCertificate == nil || result == .revoked || result == .expired {
+                        debugLog("[VerifyCertificateOperation] No local valid portal certificate found; invoking interactive certificate provisioning recovery...")
+                        if let provisioned = try await self.context.handler.preflightChecksHandler.resolveRevokedOrMissingCertificate(for: team) {
+                            let refreshedPortalSerials: Set<String>
+                            if let refreshed = try? await DeveloperPortalProxy.shared.fetchCertificates(team: team) {
+                                refreshedPortalSerials = Set(refreshed.compactMap { $0.serialNumber }.map(normalizedSerial))
+                            } else {
+                                refreshedPortalSerials = portalCertificateSerials.union([normalizedSerial(provisioned.serialNumber)])
+                            }
+                            self.context.overrideSigningCertificate = nil
+                            self.context.activeSigningCertificate = provisioned
+                            result = await validateCertificate(
+                                provisioned.x509,
+                                portalCertificateSerials: refreshedPortalSerials,
+                                signingCertificateSerial: provisioned.serialNumber
+                            )
+                            description = "Provisioned signing certificate"
+                        }
+                    }
+                }
+                
+                guard self.context.targetSigningCertificate != nil else {
+                    let certType = self.context.overrideSigningCertificate != nil ? "Override" : "Active"
+                    throw OperationError.invalidParameters("\(certType) certificate is missing.")
                 }
                 
                 finalStatus = result
@@ -190,24 +237,62 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
         }
     }
     
-    private func processValidationResult(_ result: CertificateStatus, description: String, appName: String, team: ALTTeam) throws {
-        // Check if there is a team ID mismatch with the active certificate
+    private func recoverLocalPortalCertificate(from portalCertificates: [ALTX509Certificate], preferredSerial: String?) -> ALTCertificate? {
+        let preferredNorm = preferredSerial.map(normalizedSerial)
+        let prioritizedPortalCerts = portalCertificates.sorted { lhs, rhs in
+            let lhsMatches = preferredNorm != nil && normalizedSerial(lhs.serialNumber) == preferredNorm
+            let rhsMatches = preferredNorm != nil && normalizedSerial(rhs.serialNumber) == preferredNorm
+            return lhsMatches && !rhsMatches
+        }
+        
+        for portalCert in prioritizedPortalCerts {
+            if var signable = CertificateManager.shared.getSignableCertificate(for: portalCert.serialNumber, fallbackPassword: portalCert.machineIdentifier),
+               normalizedSerial(signable.serialNumber) == normalizedSerial(portalCert.serialNumber) {
+                if signable.machineIdentifier == nil {
+                    signable.machineIdentifier = portalCert.machineIdentifier
+                }
+                return signable
+            }
+        }
+        
+        let localCerts = CertificateManager.shared.getAllLocalCertificates()
+        for portalCert in prioritizedPortalCerts {
+            let portalNorm = normalizedSerial(portalCert.serialNumber)
+            if var matched = localCerts.first(where: { normalizedSerial($0.serialNumber) == portalNorm }) {
+                if matched.machineIdentifier == nil {
+                    matched.machineIdentifier = portalCert.machineIdentifier
+                }
+                return matched
+            }
+        }
+        
+        return nil
+    }
+
+    private func isCustomCertificateActive(for team: ALTTeam) -> (isCustom: Bool, activeTeamID: String?) {
         var activeTeamID: String? = nil
         var isCustomCertActive = false
         
         if let activeCert = CertificateManager.shared.activeCertificate?.certificate,
            let data = activeCert.data {
-                let details = parseCertificate(derData: data)
-                let belongsToAuthenticatedTeam = details.subject.contains(team.identifier) || details.issuer.contains(team.identifier)
-                if !belongsToAuthenticatedTeam {
-                    isCustomCertActive = true
-                    // Try to extract the team ID of the active cert from its Subject
-                    // (It is friendly labeled as "Organizational Unit" in the parsed DN string)
-                    if let ouPart = details.subject.components(separatedBy: ", ").first(where: { $0.hasPrefix("Organizational Unit=") }) {
-                        activeTeamID = ouPart.replacingOccurrences(of: "Organizational Unit=", with: "")
-                    }
+            let details = parseCertificate(derData: data)
+            let belongsToAuthenticatedTeam = details.subject.contains(team.identifier) || details.issuer.contains(team.identifier)
+            if !belongsToAuthenticatedTeam {
+                isCustomCertActive = true
+                if let ouPart = details.subject.components(separatedBy: ", ").first(where: { $0.hasPrefix("Organizational Unit=") }) {
+                    activeTeamID = ouPart.replacingOccurrences(of: "Organizational Unit=", with: "")
                 }
             }
+        }
+        
+        return (isCustomCertActive, activeTeamID)
+    }
+
+    private func processValidationResult(_ result: CertificateStatus, description: String, appName: String, team: ALTTeam) throws {
+        // Check if there is a team ID mismatch with the active certificate
+        let customCheck = isCustomCertificateActive(for: team)
+        let activeTeamID = customCheck.activeTeamID
+        let isCustomCertActive = customCheck.isCustom
         
         switch result {
         case .valid(let isCrossSigned):

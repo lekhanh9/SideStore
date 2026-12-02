@@ -36,12 +36,22 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
         var finalStatus = initialStatus
         
         do {
-            // 2. Obtain active portal certificates directly from Apple Developer Portal
-            let portalCertificates = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
-            
+            // Concurrent app refreshes share the same portal certificate list. Coalesce
+            // the request so a refresh group performs one network call per team.
+            let teamID = team.identifier
+            let portalCertificateSerials: Set<String> = try await TaskChainCoalescer.shared.coalesce(
+                key: "verify_portal_certificates_\(teamID)"
+            ) {
+                let certificates = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
+                return Set(certificates.compactMap { certificate in certificate.serialNumber }.map { serial in
+                    let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    let stripped = String(trimmed.drop(while: { character in character == "0" }))
+                    return stripped.isEmpty ? "0" : stripped
+                })
+            }
+
             self.setProgress(30)
             
-            let portalCertificateSerials = Set(portalCertificates.compactMap { $0.serialNumber }.map(normalizedSerial))
             let signingCertificateSerial = self.context.targetSigningCertificate?.serialNumber
             
             debugLog("""

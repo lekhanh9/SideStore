@@ -328,33 +328,117 @@ public struct OCSPValidator {
         return nil
     }
     
+    private struct DERNode {
+        let tag: UInt8
+        let contentRange: Range<Int>
+        let nextOffset: Int
+    }
+
+    private static func readDERNode(_ bytes: [UInt8], at start: Int, limit: Int) -> DERNode? {
+        guard start >= 0, start + 1 < limit else { return nil }
+        let tag = bytes[start]
+        let lenByte = bytes[start + 1]
+        let contentStart: Int
+        let contentLen: Int
+        if lenByte < 0x80 {
+            contentStart = start + 2
+            contentLen = Int(lenByte)
+        } else {
+            let numLenBytes = Int(lenByte & 0x7F)
+            guard numLenBytes > 0, numLenBytes <= 4, start + 2 + numLenBytes <= limit else { return nil }
+            var length = 0
+            for i in 0..<numLenBytes {
+                length = (length << 8) | Int(bytes[start + 2 + i])
+            }
+            contentStart = start + 2 + numLenBytes
+            contentLen = length
+        }
+        guard contentLen >= 0, contentStart + contentLen <= limit else { return nil }
+        return DERNode(
+            tag: tag,
+            contentRange: contentStart..<(contentStart + contentLen),
+            nextOffset: contentStart + contentLen
+        )
+    }
+
     private static func parseOCSPResponse(_ data: Data) -> OCSPLiveStatus {
         let bytes = Array(data)
-        guard bytes.count > 5 && bytes[0] == 0x30 else {
+        guard let ocspResp = readDERNode(bytes, at: 0, limit: bytes.count), ocspResp.tag == 0x30 else {
             return .error("Invalid OCSP response DER")
         }
-        
-        let offset = getDERHeaderLength(bytes, start: 0)
-        guard bytes[offset] == 0x0A && bytes[offset+1] == 0x01 else {
+
+        guard let statusNode = readDERNode(bytes, at: ocspResp.contentRange.lowerBound, limit: ocspResp.contentRange.upperBound),
+              statusNode.tag == 0x0A,
+              statusNode.contentRange.count == 1 else {
             return .error("Invalid OCSP responseStatus tag")
         }
-        let responseStatus = bytes[offset+2]
+
+        let responseStatus = bytes[statusNode.contentRange.lowerBound]
         if responseStatus != 0 {
             return .error("OCSP Response Status code: \(responseStatus)")
         }
-        
-        for i in 0..<(bytes.count - 3) {
-            if bytes[i] == 0x80 && bytes[i+1] == 0x00 && bytes[i+2] == 0x18 {
+
+        // responseBytes [0] EXPLICIT ResponseBytes
+        guard let responseBytesTag = readDERNode(bytes, at: statusNode.nextOffset, limit: ocspResp.contentRange.upperBound),
+              responseBytesTag.tag == 0xA0,
+              let responseBytesSeq = readDERNode(bytes, at: responseBytesTag.contentRange.lowerBound, limit: responseBytesTag.contentRange.upperBound),
+              responseBytesSeq.tag == 0x30,
+              let responseTypeOID = readDERNode(bytes, at: responseBytesSeq.contentRange.lowerBound, limit: responseBytesSeq.contentRange.upperBound),
+              responseTypeOID.tag == 0x06,
+              let responseOctet = readDERNode(bytes, at: responseTypeOID.nextOffset, limit: responseBytesSeq.contentRange.upperBound),
+              responseOctet.tag == 0x04 else {
+            return .error("Missing OCSP responseBytes")
+        }
+
+        // BasicOCSPResponse ::= SEQUENCE { tbsResponseData ResponseData, ... }
+        guard let basicResp = readDERNode(bytes, at: responseOctet.contentRange.lowerBound, limit: responseOctet.contentRange.upperBound),
+              basicResp.tag == 0x30,
+              let tbsRespData = readDERNode(bytes, at: basicResp.contentRange.lowerBound, limit: basicResp.contentRange.upperBound),
+              tbsRespData.tag == 0x30 else {
+            return .error("Invalid BasicOCSPResponse DER")
+        }
+
+        // ResponseData ::= SEQUENCE { [0] version OPTIONAL, responderID, producedAt, responses, ... }
+        var cursor = tbsRespData.contentRange.lowerBound
+        let tbsLimit = tbsRespData.contentRange.upperBound
+        guard var node = readDERNode(bytes, at: cursor, limit: tbsLimit) else {
+            return .error("Invalid ResponseData")
+        }
+        if node.tag == 0xA0 {
+            cursor = node.nextOffset
+            guard let next = readDERNode(bytes, at: cursor, limit: tbsLimit) else {
+                return .error("Missing responderID")
+            }
+            node = next
+        }
+        // Skip responderID and producedAt
+        guard let producedAt = readDERNode(bytes, at: node.nextOffset, limit: tbsLimit),
+              let responsesSeq = readDERNode(bytes, at: producedAt.nextOffset, limit: tbsLimit),
+              responsesSeq.tag == 0x30 else {
+            return .error("Missing OCSP responses sequence")
+        }
+
+        // Walk SingleResponse entries
+        var respOffset = responsesSeq.contentRange.lowerBound
+        while respOffset < responsesSeq.contentRange.upperBound {
+            guard let singleResp = readDERNode(bytes, at: respOffset, limit: responsesSeq.contentRange.upperBound),
+                  singleResp.tag == 0x30,
+                  let certID = readDERNode(bytes, at: singleResp.contentRange.lowerBound, limit: singleResp.contentRange.upperBound),
+                  let certStatus = readDERNode(bytes, at: certID.nextOffset, limit: singleResp.contentRange.upperBound) else {
+                return .error("Malformed OCSP SingleResponse")
+            }
+            switch certStatus.tag {
+            case 0x80:
                 return .valid
-            }
-        }
-        
-        for i in 0..<(bytes.count - 20) {
-            if (bytes[i] == 0xA1 || bytes[i] == 0x81) && (bytes[i+2] == 0x18 || bytes[i+3] == 0x18 || bytes[i+4] == 0x18 || bytes[i+18] == 0x18 || bytes[i+19] == 0x18) {
+            case 0xA1, 0x81:
                 return .revoked
+            case 0x82:
+                return .unknown
+            default:
+                respOffset = singleResp.nextOffset
             }
         }
-        
+
         return .unknown
     }
 }

@@ -41,7 +41,7 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
             
             self.setProgress(30)
             
-            let portalCertificateSerials = Set(portalCertificates.compactMap { $0.serialNumber })
+            let portalCertificateSerials = Set(portalCertificates.compactMap { $0.serialNumber }.map(normalizedSerial))
             let signingCertificateSerial = self.context.targetSigningCertificate?.serialNumber
             
             debugLog("""
@@ -78,10 +78,25 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
                     throw OperationError.invalidParameters("\(certType) certificate is missing.")
                 }
                 
-                let result = await validateCertificate(target.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: signingCertificateSerial)
+                var result = await validateCertificate(target.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: signingCertificateSerial)
+                var description = "Target signing certificate"
+                
+                // If an app-cached serial override (not an explicit profile override) is revoked or expired,
+                // fall back to the current active certificate instead of failing resigning.
+                if self.context.overrideSigningCertificate != nil,
+                   self.context.overrideProvisioningProfile == nil,
+                   let activeCert = self.context.activeSigningCertificate,
+                   normalizedSerial(activeCert.serialNumber) != normalizedSerial(target.serialNumber),
+                   (result == .revoked || result == .expired) {
+                    debugLog("[VerifyCertificateOperation] Override certificate '\(target.serialNumber)' is \(result); falling back to active certificate '\(activeCert.serialNumber)'.")
+                    self.context.overrideSigningCertificate = nil
+                    result = await validateCertificate(activeCert.x509, portalCertificateSerials: portalCertificateSerials, signingCertificateSerial: activeCert.serialNumber)
+                    description = "Active signing certificate"
+                }
+                
                 finalStatus = result
                 self.context.targetCertStatus = result
-                try processValidationResult(result, description: "Target signing certificate", appName: appName, team: team)
+                try processValidationResult(result, description: description, appName: appName, team: team)
             }
             
             await self.persistStateIfChanged(bundleID: bundleID, status: finalStatus, initialStatus: initialStatus)
@@ -92,12 +107,23 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
         }
     }
 
+    private func normalizedSerial(_ serial: String) -> String {
+        let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let stripped = String(trimmed.drop(while: { $0 == "0" }))
+        return stripped.isEmpty ? "0" : stripped
+    }
+
     private func validateCertificate(_ certificate: ALTX509Certificate,
                                      portalCertificateSerials: Set<String>,
                                      signingCertificateSerial: String?) async -> CertificateStatus {
         if portalCheck(certificate, portalCertificateSerials: portalCertificateSerials) 
         {
-            let isCrossSigned = (signingCertificateSerial != nil && !signingCertificateSerial!.isEmpty && certificate.serialNumber != signingCertificateSerial)
+            let isCrossSigned: Bool
+            if let signingSerial = signingCertificateSerial, !signingSerial.isEmpty {
+                isCrossSigned = normalizedSerial(certificate.serialNumber) != normalizedSerial(signingSerial)
+            } else {
+                isCrossSigned = false
+            }
             debugLog("[VerifyCertificateOperation] validateCertificate: Found in portal (isCrossSigned: \(isCrossSigned)).")
             return .valid(isCrossSigned: isCrossSigned)
         }
@@ -107,7 +133,7 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
     }
 
     private func portalCheck(_ certificate: ALTX509Certificate, portalCertificateSerials: Set<String>) -> Bool {
-        return portalCertificateSerials.contains(certificate.serialNumber)
+        return portalCertificateSerials.contains(normalizedSerial(certificate.serialNumber))
     }
 
     private func ocspCheck(_ certificate: ALTX509Certificate) async -> CertificateStatus {

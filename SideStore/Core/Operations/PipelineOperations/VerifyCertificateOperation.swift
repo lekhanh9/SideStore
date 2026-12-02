@@ -39,16 +39,14 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
             // Concurrent app refreshes share the same portal certificate list. Coalesce
             // the request so a refresh group performs one network call per team.
             let teamID = team.identifier
-            let portalCertificateSerials: Set<String> = try await TaskChainCoalescer.shared.coalesce(
+            let portalCertificates: [ALTX509Certificate] = try await TaskChainCoalescer.shared.coalesce(
                 key: "verify_portal_certificates_\(teamID)"
             ) {
-                let certificates = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
-                return Set(certificates.compactMap { certificate in certificate.serialNumber }.map { serial in
-                    let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                    let stripped = String(trimmed.drop(while: { character in character == "0" }))
-                    return stripped.isEmpty ? "0" : stripped
-                })
+                try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
             }
+            let portalCertificateSerials = Set(
+                portalCertificates.compactMap { $0.serialNumber }.map(normalizedSerial)
+            )
 
             self.setProgress(30)
             

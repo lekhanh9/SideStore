@@ -10,12 +10,39 @@
       }
     },
     {
+      "identity": "codesignkit",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/mahee96/CodeSignKit.git",
+      "state": {
+        "branch": "main",
+        "revision": "d0c67710fda9a2646b9e829cb2cf443892728371"
+      }
+    },
+    {
+      "identity": "gsacryptokit",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/mahee96/GSACryptoKit.git",
+      "state": {
+        "branch": "main",
+        "revision": "eae2590eaf17fe98ce9c76b3ec2bd42b780eb123"
+      }
+    },
+    {
       "identity": "keychainaccess",
       "kind": "remoteSourceControl",
       "location": "https://github.com/kishikawakatsumi/KeychainAccess",
       "state": {
         "branch": "master",
         "revision": "e0c7eebc5a4465a3c4680764f26b7a61f567cdaf"
+      }
+    },
+    {
+      "identity": "libdeflate",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/SideStore/libdeflate",
+      "state": {
+        "branch": "master",
+        "revision": "da6c7dae03b78dc71af973664575e4209786fbfe"
       }
     },
     {

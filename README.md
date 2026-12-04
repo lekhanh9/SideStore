@@ -42,7 +42,7 @@ We're hoping to eventually eliminate our dependency on it, as it increases the a
 
 Yeah, I'd love to bring you guys new features, but I just can't keep up with everything solo. That's why I set up a donate link here to help keep this iOS 16 project going :3 You can also support SideStore official to help them out :3
 
-VietNamese Momo:
+VietNamese Momo VietQR:
 <img width="1053" height="1151" alt="image" src="https://github.com/user-attachments/assets/ee38b527-4ec4-451e-b9fb-46c6d1e5bbbe" />
 
 Bitcoin:

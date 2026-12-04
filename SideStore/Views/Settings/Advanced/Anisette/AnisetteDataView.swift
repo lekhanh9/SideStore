@@ -81,16 +81,24 @@ class AnisetteDataViewModel: ObservableObject {
     
     func save() async {
         AnisetteConfigManager.shared.isOfflineMode = isOfflineMode
+        let sanitizedClientInfo = AnisetteConfigManager.normalizedClientInfo(clientInfo)
+        let sanitizedUserAgent = userAgent
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        clientInfo = sanitizedClientInfo
+        userAgent = sanitizedUserAgent
         let config = AnisetteConfig(
-            clientInfo: clientInfo,
-            userAgent: userAgent,
-            customDeviceID: customDeviceID.isEmpty ? nil : customDeviceID,
-            customLocalUserID: customLocalUserID.isEmpty ? nil : customLocalUserID,
-            customLocale: customLocale.isEmpty ? nil : customLocale,
-            customTimeZone: customTimeZone.isEmpty ? nil : customTimeZone,
-            customXcodeVersion: customXcodeVersion.isEmpty ? nil : customXcodeVersion,
-            customSerialNumber: customSerialNumber.isEmpty ? nil : customSerialNumber,
-            customRoutingInfo: customRoutingInfo.isEmpty ? nil : customRoutingInfo
+            clientInfo: sanitizedClientInfo,
+            userAgent: sanitizedUserAgent,
+            customDeviceID: customDeviceID.isEmpty ? nil : customDeviceID.trimmingCharacters(in: .whitespacesAndNewlines),
+            customLocalUserID: customLocalUserID.isEmpty ? nil : customLocalUserID.trimmingCharacters(in: .whitespacesAndNewlines),
+            customLocale: customLocale.isEmpty ? nil : customLocale.trimmingCharacters(in: .whitespacesAndNewlines),
+            customTimeZone: customTimeZone.isEmpty ? nil : customTimeZone.trimmingCharacters(in: .whitespacesAndNewlines),
+            customXcodeVersion: customXcodeVersion.isEmpty ? nil : customXcodeVersion.trimmingCharacters(in: .whitespacesAndNewlines),
+            customSerialNumber: customSerialNumber.isEmpty ? nil : customSerialNumber.trimmingCharacters(in: .whitespacesAndNewlines),
+            customRoutingInfo: customRoutingInfo.isEmpty ? nil : customRoutingInfo.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         await AnisetteConfigManager.shared.saveConfig(config)
         updateRawEditableJSON()
@@ -104,7 +112,13 @@ class AnisetteDataViewModel: ObservableObject {
         }
         
         do {
-            let config = try Foundation.JSONDecoder().decode(AnisetteConfig.self, from: data)
+            var config = try Foundation.JSONDecoder().decode(AnisetteConfig.self, from: data)
+            config.clientInfo = AnisetteConfigManager.normalizedClientInfo(config.clientInfo)
+            config.userAgent = config.userAgent
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
             
             clientInfo = config.clientInfo
             userAgent = config.userAgent
@@ -117,26 +131,33 @@ class AnisetteDataViewModel: ObservableObject {
             customXcodeVersion = config.customXcodeVersion ?? ""
             
             await AnisetteConfigManager.shared.saveConfig(config)
+            updateRawEditableJSON()
             showToast(text: "JSON configuration saved successfully!")
         } catch {
             showToast(text: "Invalid JSON Structure", error: error)
         }
     }
     
-    func reset() async {
-        let config = AnisetteConfigManager.shared.resetToDefaults()
-        clientInfo = config.clientInfo
-        userAgent = config.userAgent
-        customDeviceID = ""
-        customLocalUserID = ""
-        customLocale = ""
-        customTimeZone = ""
-        customSerialNumber = ""
+    func autoDetectCurrentDevice() async {
+        let devUUID = await AnisetteConfigManager.shared.resolveDeviceIdentifier().uuidString.uppercased()
+        let detected = AnisetteConfigManager.detectedDeviceProfile(deviceID: devUUID)
+        clientInfo = detected.clientInfo
+        userAgent = detected.userAgent
+        customDeviceID = detected.deviceID
+        customLocalUserID = detected.localUserID
+        customLocale = detected.locale
+        customTimeZone = detected.timeZone
+        customSerialNumber = detected.serialNumber
         customRoutingInfo = ""
-        customXcodeVersion = ""
         updateRawEditableJSON()
         await save()
-        showToast(text: "Reset to default configuration.")
+        showToast(text: "Auto-detected \(detected.model)", detailText: "\(detected.osName) \(detected.osVersion) (\(detected.buildVersion))")
+    }
+    
+    func reset() async {
+        _ = AnisetteConfigManager.shared.resetToDefaults()
+        await loadData()
+        showToast(text: "Reset to auto-detected defaults.")
     }
     
     func importJSON(url: URL) async {
@@ -588,6 +609,26 @@ struct AnisetteDataView: View {
                     
                     VStack(spacing: 0) {
                         SwiftUI.Button {
+                            Task {
+                                await viewModel.autoDetectCurrentDevice()
+                            }
+                        } label: {
+                            HStack {
+                                Label("Auto-Detect This Device", systemImage: "iphone")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(.accentColor)
+                                Spacer()
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.accentColor)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(height: 50)
+                        }
+                        
+                        divider
+                        
+                        SwiftUI.Button {
                             #if !os(tvOS)
                             showingFileImporter = true
                             #else
@@ -646,7 +687,7 @@ struct AnisetteDataView: View {
                             showingResetAlert = true
                         } label: {
                             HStack {
-                                Label("Reset to Defaults", systemImage: "arrow.circlepath")
+                                Label("Reset to Defaults", systemImage: "arrow.counterclockwise")
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundColor(.red)
                                 Spacer()

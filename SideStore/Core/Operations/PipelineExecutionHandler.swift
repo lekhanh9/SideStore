@@ -22,7 +22,14 @@ protocol PipelineExecutionHandler: AnyObject, Sendable {
 
 protocol PreflightChecksHandler: AnyObject, Sendable {
     func resolveBundleIDMismatch(targetID: String, activeEffectiveID: String) async -> Bool
+    func resolveRevokedOrMissingCertificate(for team: ALTTeam) async throws -> ALTCertificate?
     var isResignActive: Bool { get }
+}
+
+extension PreflightChecksHandler {
+    func resolveRevokedOrMissingCertificate(for team: ALTTeam) async throws -> ALTCertificate? {
+        nil
+    }
 }
 
 protocol EntitlementsReviewHandler: AnyObject, Sendable {

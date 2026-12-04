@@ -107,10 +107,14 @@ jobs:
         env:
           BUILD_LOG_ZIP_PASSWORD: ${{ secrets.BUILD_LOG_ZIP_PASSWORD }}
         run: |
-          python3 scripts/ci/workflow.py build; STATUS=$?
-          python3 scripts/ci/workflow.py encrypt-build
-          echo "encrypted=true" >> $GITHUB_OUTPUT
-          exit $STATUS
+          if python3 scripts/ci/workflow.py build; then STATUS=0; else STATUS=$?; fi
+          if python3 scripts/ci/workflow.py encrypt-build; then
+            echo "encrypted=true" >> "$GITHUB_OUTPUT"
+          else
+            ENCRYPT_STATUS=$?
+            if [ "$STATUS" -eq 0 ]; then STATUS=$ENCRYPT_STATUS; fi
+          fi
+          exit "$STATUS"
 
       - name: Tests Build
         id: test-build
@@ -120,9 +124,14 @@ jobs:
         env:
           BUILD_LOG_ZIP_PASSWORD: ${{ secrets.BUILD_LOG_ZIP_PASSWORD }}
         run: |
-          python3 scripts/ci/workflow.py tests-build; STATUS=$?
-          python3 scripts/ci/workflow.py encrypt-tests-build
-          exit $STATUS
+          if python3 scripts/ci/workflow.py tests-build; then STATUS=0; else STATUS=$?; fi
+          if python3 scripts/ci/workflow.py encrypt-tests-build; then
+            :
+          else
+            ENCRYPT_STATUS=$?
+            if [ "$STATUS" -eq 0 ]; then STATUS=$ENCRYPT_STATUS; fi
+          fi
+          exit "$STATUS"
 
       - name: Save Cache
         if: ${{ steps.xcode-cache-fallback.outputs.cache-hit != 'true' }}
@@ -141,33 +150,44 @@ jobs:
         env:
           BUILD_LOG_ZIP_PASSWORD: ${{ secrets.BUILD_LOG_ZIP_PASSWORD }}
         run: |
-          python3 scripts/ci/workflow.py tests-run "iPhone 17 Pro"; STATUS=$?
-          python3 scripts/ci/workflow.py encrypt-tests-run
-          exit $STATUS
+          if python3 scripts/ci/workflow.py tests-run "iPhone 17 Pro"; then STATUS=0; else STATUS=$?; fi
+          if python3 scripts/ci/workflow.py encrypt-tests-run; then
+            :
+          else
+            ENCRYPT_STATUS=$?
+            if [ "$STATUS" -eq 0 ]; then STATUS=$ENCRYPT_STATUS; fi
+          fi
+          exit "$STATUS"
 
       # --------------------------------------------------
       # artifacts
       # --------------------------------------------------
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: build-logs-${{ env.MARKETING_VERSION }}.zip
           path: build-logs.zip
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         if: >
+          always() &&
           vars.ENABLE_TESTS == '1' &&
           vars.ENABLE_TESTS_BUILD == '1'
         with:
           name: tests-build-logs-${{ env.SHORT_COMMIT }}.zip
           path: tests-build-logs.zip
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         if: >
+          always() &&
           vars.ENABLE_TESTS == '1' &&
           vars.ENABLE_TESTS_RUN == '1'
         with:
           name: tests-run-logs-${{ env.SHORT_COMMIT }}.zip
           path: tests-run-logs.zip
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         with:

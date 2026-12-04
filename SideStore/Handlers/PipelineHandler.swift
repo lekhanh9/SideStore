@@ -45,6 +45,26 @@ final class PipelineHandler: PipelineExecutionHandler,
     private var activePresenter: UIViewController? {
         return self.presenterProvider?()
     }
+
+    @MainActor
+    func resolveRevokedOrMissingCertificate(for team: ALTTeam) async throws -> ALTCertificate? {
+        guard var presenter = self.activePresenter else {
+            return nil
+        }
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+            presenter = presented
+        }
+        let signInHandler = SignInFlowHandler(presentingViewController: presenter)
+        let certFlow = CertificateProvisioningFlow(handler: signInHandler)
+        do {
+            let certificate = try await certFlow.resolveCertificate(for: team)
+            await signInHandler.complete()
+            return certificate
+        } catch {
+            await signInHandler.complete()
+            throw error
+        }
+    }
     
     @MainActor
     func resolveBundleIDMismatch(targetID: String, activeEffectiveID: String) async -> Bool {

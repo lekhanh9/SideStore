@@ -30,6 +30,7 @@ final class StageAppOperation: BasePipelineOperation<InstallAppOperationContext,
         
         if self.context.targetAppBundle == nil, let installedApp = self.context.installedApp {
             self.context.targetAppBundle = ALTApplication(fileURL: installedApp.fileURL)
+                ?? (installedApp.bundleIdentifier.isAltStoreAppID ? ALTApplication(fileURL: Bundle.Info.activeBundleURL) : nil)
         }
         
         guard let appBundle = self.context.targetAppBundle else {

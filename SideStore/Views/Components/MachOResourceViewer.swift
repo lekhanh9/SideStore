@@ -8,7 +8,6 @@
 
 import SwiftUI
 import SideSign
-import CodeSignKit
 
 struct MachOResourceViewer: View {
     let url: URL

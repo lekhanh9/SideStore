@@ -1,7 +1,7 @@
 # SideStore
 
 > SideStore is an *untethered, community driven* alternative app store for non-jailbroken iOS devices 
-
+**  This is a customized (fork) designed to solve the Anisette problem caused by Apple, by leveraging Apple’s GrandSlam authentication mechanism through Secure Enclave — I’m not sure if it’s effective for everyone, but for me personally, it’s already solved this problem.**
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://makeapullrequest.com)
 [![Nightly SideStore build](https://github.com/SideStore/SideStore/actions/workflows/nightly.yml/badge.svg)](https://github.com/SideStore/SideStore/actions/workflows/nightly.yml)
@@ -39,6 +39,18 @@ SideStore is a just regular, sandboxed iOS application. The AltStore app target 
 We're hoping to eventually eliminate our dependency on it, as it increases the amount of unnecessary Objective-C in the project.
 
 ## Contributing/Compilation Instructions
+
+Yeah, I'd love to bring you guys new features, but I just can't keep up with everything solo. That's why I set up a donate link here to help keep this iOS 16 project going :3 You can also support SideStore official to help them out :3
+
+Momo:
+<img width="1053" height="1151" alt="image" src="https://github.com/user-attachments/assets/ee38b527-4ec4-451e-b9fb-46c6d1e5bbbe" />
+
+Bitcoin:
+```
+bc1qsf7wtfs3j445m9lfstgr932c0kyr34kjcp4myj
+```
+
+
 
 Please see [CONTRIBUTING.md](./CONTRIBUTING.md)
 

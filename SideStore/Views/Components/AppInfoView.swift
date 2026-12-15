@@ -8,7 +8,6 @@
 
 import SwiftUI
 import SideSign
-import CodeSignKit
 
 struct ShareableURLItem: Identifiable {
     let id = UUID()

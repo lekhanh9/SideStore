@@ -75,6 +75,12 @@ final class CertificateProvisioningFlow: @unchecked Sendable {
         return fetched
     }
     
+    private func normalizedSerial(_ serial: String) -> String {
+        let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let stripped = String(trimmed.drop(while: { $0 == "0" }))
+        return stripped.isEmpty ? "0" : stripped
+    }
+
     private func fetchCertificate(for team: ALTTeam) async throws -> ALTCertificate {
         let portalCertificates = try await DeveloperPortalProxy.shared.fetchCertificates(team: team)
         self.portalCertificates = portalCertificates
@@ -82,13 +88,13 @@ final class CertificateProvisioningFlow: @unchecked Sendable {
         let mainBundleCertSerial = Bundle.main.object(forInfoDictionaryKey: Bundle.Info.certificateID) as? String
         
         if let activeCert = CertificateManager.shared.activeCertificate,
-           let certificate = portalCertificates.first(where: { $0.serialNumber == activeCert.serialNumber }) 
+           let certificate = portalCertificates.first(where: { normalizedSerial($0.serialNumber) == normalizedSerial(activeCert.serialNumber) }) 
         {
             var keyStoreCert = activeCert.certificate
             keyStoreCert.machineIdentifier = certificate.machineIdentifier
 
             if let mainBundleCertSerial = mainBundleCertSerial, 
-                mainBundleCertSerial.lowercased() != activeCert.serialNumber.lowercased() 
+                normalizedSerial(mainBundleCertSerial) != normalizedSerial(activeCert.serialNumber) 
             {
                 debugLog("[CertificateProvisioningFlow] Active certificate (\(activeCert.serialNumber)) and running bundle certificate (\(mainBundleCertSerial)) mismatch detected. Running Bundle Certificate is still active on the Paid account portal. Using active Keychain certificate.")
             }
@@ -96,7 +102,7 @@ final class CertificateProvisioningFlow: @unchecked Sendable {
         }
         
         if let mainBundleCertSerial = mainBundleCertSerial,
-           let certificate = portalCertificates.first(where: { $0.serialNumber.lowercased() == mainBundleCertSerial.lowercased() }),
+           let certificate = portalCertificates.first(where: { normalizedSerial($0.serialNumber) == normalizedSerial(mainBundleCertSerial) }),
            var cert = CertificateManager.shared.getSignableCertificate(for: mainBundleCertSerial, fallbackPassword: certificate.machineIdentifier) 
         {
             cert.machineIdentifier = certificate.machineIdentifier

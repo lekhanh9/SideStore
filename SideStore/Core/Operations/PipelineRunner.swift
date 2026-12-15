@@ -242,10 +242,34 @@ final class PipelineRunner: Sendable
             }
         }
         do {
-            let result = try await self.performPipeline(for: operation, handler: handler, group: group, operationsCount: operationsCount)
+            var usedResignFallback = false
+            let result: InstalledApp
+            do {
+                result = try await self.performPipeline(for: operation, handler: handler, group: group, operationsCount: operationsCount)
+            } catch {
+                let isCertRevokedOrExpired: Bool
+                if case OperationError.certificateRevoked = error {
+                    isCertRevokedOrExpired = true
+                } else if case OperationError.certificateExpired = error {
+                    isCertRevokedOrExpired = true
+                } else {
+                    isCertRevokedOrExpired = false
+                }
+                guard isCertRevokedOrExpired,
+                      case .refresh(let installedApp) = operation,
+                      CertificateManager.shared.activeCertificate != nil,
+                      (FileManager.default.fileExists(atPath: installedApp.fileURL.path) || installedApp.bundleIdentifier.isAltStoreAppID) else {
+                    throw error
+                }
+                debugLog("[AppManager] performOperation: Refresh failed (\(error.localizedDescription)); falling back to .resign for '\(installedApp.bundleIdentifier)'.")
+                usedResignFallback = true
+                result = try await self.performPipeline(for: .resign(installedApp), handler: handler, group: group, operationsCount: operationsCount)
+            }
             if operationsCount <= 1 {
                 progress.set(nil, for: operation)
                 debugLog("[AppManager] performOperation: completed successfully. progress was reset for installedApp: \(result.bundleIdentifier)")
+            } else if usedResignFallback {
+                progress.progress(for: operation)?.completedUnitCount = 100
             }
             
             // persist the result

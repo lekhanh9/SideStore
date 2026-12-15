@@ -150,9 +150,10 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         
         let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
 
-        // Sync GrandSlam User-Agent with Anisette userAgent if not explicitly overridden by sidesign-config.json
-        if !SideSignConfigManager.shared.hasConfigFile() && !anisetteData.userAgent.isEmpty {
-            DeveloperPortal.shared.customHeaders.grandSlam.userAgent = anisetteData.userAgent
+        // Preserve Constants.GrandSlam.userAgent ("AuthKit/1 (Macintosh; OS X ...) (com.apple.dt.Xcode/...)")
+        // for GrandSlam GsService2 unless explicitly overridden via sidesign-config.json.
+        if !SideSignConfigManager.shared.hasConfigFile() {
+            DeveloperPortal.shared.customHeaders.grandSlam.userAgent = Constants.GrandSlam.userAgent
         }
 
         let (account, session) = try await AuthManager.shared.signIn(
@@ -168,8 +169,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
             }
         )
         
-        AuthManager.shared.adsid = session.dsid
-        AuthManager.shared.xcodeToken = session.authToken
+        AuthManager.shared.persistSession(session)
         AuthManager.shared.currentAppleID = appleID
         AuthManager.shared.password = password
         

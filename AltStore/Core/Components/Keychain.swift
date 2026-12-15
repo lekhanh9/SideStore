@@ -59,6 +59,21 @@ public class Keychain
     
     @KeychainItem(key: "appleIDXcodeToken")
     public var appleIDXcodeToken: String?
+
+    @KeychainItem(key: "appleIDIdmsToken")
+    public var appleIDIdmsToken: String?
+
+    @KeychainItem(key: "appleIDPetToken")
+    public var appleIDPetToken: String?
+
+    @KeychainItem(key: "appleIDSessionKey")
+    public var appleIDSessionKey: Data?
+
+    @KeychainItem(key: "appleIDTokenCookie")
+    public var appleIDTokenCookie: Data?
+
+    @KeychainItem(key: "appleIDTokenExpirationDate")
+    public var appleIDTokenExpirationDate: String?
     
     @KeychainItem(key: "signingCertificate")
     public var signingCertificate: Data?
@@ -156,6 +171,11 @@ public class Keychain
         self.appleIDPassword = nil
         self.appleIDAdsid = nil
         self.appleIDXcodeToken = nil
+        self.appleIDIdmsToken = nil
+        self.appleIDPetToken = nil
+        self.appleIDSessionKey = nil
+        self.appleIDTokenCookie = nil
+        self.appleIDTokenExpirationDate = nil
         debugLog("[Keychain] Cleared Apple ID credentials & tokens (email, password, adsid, xcodeToken).")
 
         if !keepAnisetteData {

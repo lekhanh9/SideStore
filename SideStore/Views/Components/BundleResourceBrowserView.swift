@@ -11,7 +11,6 @@ import SwiftUI
 import QuickLook
 #endif
 import SideSign
-import CodeSignKit
 
 // MARK: - Bundle Item Model
 
@@ -201,7 +200,7 @@ struct BundleItemRow: View {
     }
 
     private var isMachOItem: Bool {
-        !item.isDirectory && CodeSignKit.MachOParser.isMachOBinary(at: item.url)
+        !item.isDirectory && MachOParser.isMachOBinary(at: item.url)
     }
 
     private var isCodeResourcesItem: Bool {
@@ -471,7 +470,7 @@ struct FullAppBundleView: View {
                 }
                 if let exec = plist?["CFBundleExecutable"] as? String {
                     let execURL = bundleURL.appendingPathComponent(exec)
-                    if FileManager.default.fileExists(atPath: execURL.path) && CodeSignKit.MachOParser.isMachOBinary(at: execURL) {
+                    if FileManager.default.fileExists(atPath: execURL.path) && MachOParser.isMachOBinary(at: execURL) {
                         NavigationLink(destination: MachOResourceViewer(url: execURL)) {
                             HStack {
                                 Text("Executable")

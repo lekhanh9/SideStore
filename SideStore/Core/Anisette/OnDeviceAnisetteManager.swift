@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import AnisetteKit
 import SideSign
 
 public actor OnDeviceAnisetteManager {
@@ -47,18 +46,25 @@ public actor OnDeviceAnisetteManager {
         debugLog("[OnDeviceAnisetteManager] [Fetch] Fetching on-device Anisette headers...")
 
         let identifierUUID = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
-
-        var existingAdiPbData: Data? = nil
-        if let base64Blob = AnisetteConfigManager.shared.anisetteAdiBlob,
-           let decoded = Data(base64Encoded: base64Blob, options: .ignoreUnknownCharacters),
-           !decoded.isEmpty {
-            existingAdiPbData = decoded
-            debugLog("[OnDeviceAnisetteManager] [Fetch] Reusing existing adi.pb from Keychain (\(decoded.count) bytes)")
-        } else {
-            debugLog("[OnDeviceAnisetteManager] [Fetch] No existing adi.pb in Keychain -> local in-memory provisioning will be performed")
+        var headers = await AnisetteConfigManager.shared.makeRequestHeaders()
+        // Never inject remote Mac defaults into on-device iOS CoreADI unless explicitly overridden by user:
+        // Phase 1 (provisioning + init/complete/2FA) MUST match native iOS `adid` (`detected.clientInfo`),
+        // while Phase 2 (`apptokens` + Developer Portal) automatically switches to Mac inside SideSign.
+        if UserDefaults.standard.customAnisetteClientInfo?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            headers.clientInfo = nil
+        } else if let rawCI = headers.clientInfo {
+            headers.clientInfo = rawCI
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
         }
-
-        let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
+        if UserDefaults.standard.customAnisetteUserAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            headers.userAgent = nil
+        }
+        if UserDefaults.standard.customAnisetteRoutingInfo?.isEmpty != false {
+            headers.routingInfo = nil
+        }
 
         let sourceURLString = UserDefaults.standard.menuAnisetteList.isEmpty ? AnisetteServersManager.defaultSource : UserDefaults.standard.menuAnisetteList
         let sourceURL = URL(string: sourceURLString) ?? AppConstants.Anisette.defaultODAMetadataURL
@@ -66,36 +72,30 @@ public actor OnDeviceAnisetteManager {
 
         let mode = AnisetteMode.remoteODA(sourceURL: sourceURL, fallbackURL: fallbackURL)
 
-        var (anisetteData, newAdiPb) = try await provider.fetchAnisetteData(
+        // Pass existingAdiBlob: nil so on-device CoreADI (`Library/adi.pb`, ~445 bytes) stays
+        // strictly isolated from remote V3 macOS `Keychain.shared.adiPb` (~651 bytes).
+        var (anisetteData, _) = try await provider.fetchAnisetteData(
             mode: mode,
             identifier: identifierUUID,
-            existingAdiBlob: existingAdiPbData,
+            existingAdiBlob: nil,
             headers: headers
         )
 
-        // Explicitly guarantee that the returned AnisetteData carries the resolved clientInfo and userAgent (needs proper testing)
-        if let targetClientInfo = headers.clientInfo, !targetClientInfo.isEmpty {
+        if let targetClientInfo = headers.clientInfo, !targetClientInfo.isEmpty, anisetteData.clientInfo.isEmpty {
             anisetteData.clientInfo = targetClientInfo
         }
-        if let targetUserAgent = headers.userAgent, !targetUserAgent.isEmpty {
+        if let targetUserAgent = headers.userAgent, !targetUserAgent.isEmpty, anisetteData.userAgent.isEmpty {
             anisetteData.userAgent = targetUserAgent
         }
-        if let targetRouting = headers.routingInfo, !targetRouting.isEmpty {
-            anisetteData.routingInfo = targetRouting
-        } else if anisetteData.routingInfo.isEmpty {
-            anisetteData.routingInfo = "33883392"
+        if anisetteData.routingInfo.isEmpty {
+            anisetteData.routingInfo = (headers.routingInfo?.isEmpty == false ? headers.routingInfo! : "17106176")
         }
         if anisetteData.localUserID.isEmpty || anisetteData.localUserID.contains("0000000000") {
             let devID = anisetteData.deviceID.isEmpty ? identifierUUID.uuidString.uppercased() : anisetteData.deviceID
-            anisetteData.localUserID = Data(devID.utf8).base64EncodedString()
+            anisetteData.localUserID = AnisetteConfigManager.sha256HexUpper(devID)
         }
 
-        if let freshBlob = newAdiPb {
-            AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
-            debugLog("[OnDeviceAnisetteManager] [Fetch] Fresh local provisioning completed -> saved new adi.pb (\(freshBlob.count) bytes) to Keychain")
-        }
-
-        debugLog("[OnDeviceAnisetteManager] [Fetch] SUCCESS: AnisetteData generated successfully. ClientInfo: \(anisetteData.clientInfo), UserAgent: \(anisetteData.userAgent)")
+        debugLog("[OnDeviceAnisetteManager] [Fetch] SUCCESS (On-Device Unicorn TCI): ClientInfo=\(anisetteData.clientInfo), RINFO=\(anisetteData.routingInfo), DeviceID=\(anisetteData.deviceID)")
         return anisetteData
     }
 }

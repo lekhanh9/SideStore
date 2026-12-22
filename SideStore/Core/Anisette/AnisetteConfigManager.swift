@@ -6,8 +6,25 @@
 //
 
 import Foundation
-import AnisetteKit
+import Darwin
+import CryptoKit
 import SideSign
+
+public struct DetectedDeviceProfile: Sendable, Equatable {
+    public let model: String
+    public let osName: String
+    public let osVersion: String
+    public let buildVersion: String
+    public let darwinVersion: String
+    public let cfNetworkVersion: String
+    public let clientInfo: String
+    public let userAgent: String
+    public let deviceID: String
+    public let localUserID: String
+    public let locale: String
+    public let timeZone: String
+    public let serialNumber: String
+}
 
 public struct AnisetteConfig: Codable, Equatable {
     public var clientInfo: String
@@ -110,8 +127,81 @@ public actor AnisetteConfigManager {
         }
     }
     
+    public nonisolated static func detectedDeviceProfile(deviceID: String? = nil) -> DetectedDeviceProfile {
+        func sysctlString(_ name: String) -> String? {
+            var size: Int = 0
+            guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+            var buffer = [CChar](repeating: 0, count: size)
+            guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+            let value = String(cString: buffer).trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+
+        let model = sysctlString("hw.machine") ?? "iPhone15,2"
+        #if os(tvOS)
+        let osName = "Apple TVOS"
+        #elseif os(macOS)
+        let osName = "Mac OS X"
+        #else
+        let osName = "iPhone OS"
+        #endif
+
+        let osVersion: String = {
+            if let v = sysctlString("kern.osproductversion") { return v }
+            let ver = ProcessInfo.processInfo.operatingSystemVersion
+            return ver.patchVersion > 0
+                ? "\(ver.majorVersion).\(ver.minorVersion).\(ver.patchVersion)"
+                : "\(ver.majorVersion).\(ver.minorVersion)"
+        }()
+        let buildVersion = sysctlString("kern.osversion") ?? "20A362"
+        let darwinVersion = sysctlString("kern.osrelease") ?? "22.0.0"
+        let cfNetworkVersion = (Bundle(identifier: "com.apple.CFNetwork")?.infoDictionary?["CFBundleVersion"] as? String)
+            ?? "1408.0.4"
+
+        let clientInfo = "<\(model)> <\(osName);\(osVersion);\(buildVersion)> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        let userAgent = "akd/1.0 CFNetwork/\(cfNetworkVersion) Darwin/\(darwinVersion)"
+
+        let rawLocale = Locale.current.identifier
+        let locale = rawLocale.isEmpty ? "en_US" : rawLocale.replacingOccurrences(of: "-", with: "_")
+        let timeZone = TimeZone.current.abbreviation() ?? "UTC"
+
+        let resolvedDeviceID: String = {
+            if let explicit = deviceID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit.uppercased()
+            }
+            if let stored = Keychain.shared.identifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let parsed = UUID(uuidString: stored) {
+                return parsed.uuidString.uppercased()
+            }
+            return ""
+        }()
+        let resolvedLocalUserID = resolvedDeviceID.isEmpty
+            ? ""
+            : Data(resolvedDeviceID.utf8).base64EncodedString()
+
+        return DetectedDeviceProfile(
+            model: model,
+            osName: osName,
+            osVersion: osVersion,
+            buildVersion: buildVersion,
+            darwinVersion: darwinVersion,
+            cfNetworkVersion: cfNetworkVersion,
+            clientInfo: clientInfo,
+            userAgent: userAgent,
+            deviceID: resolvedDeviceID,
+            localUserID: resolvedLocalUserID,
+            locale: locale,
+            timeZone: timeZone,
+            serialNumber: AppConstants.Anisette.defaultDeviceSerialNumber
+        )
+    }
+
     public func loadConfig() -> AnisetteConfig {
         let ud = UserDefaults.standard
+        let isODA = ud.useOnDeviceAnisette
+        let devUUID = resolveDeviceIdentifier().uuidString.uppercased()
+        let detected = Self.detectedDeviceProfile(deviceID: devUUID)
+
         let udClientInfo   = ud.customAnisetteClientInfo
         let udUserAgent    = ud.customAnisetteUserAgent
         let udDeviceID     = ud.customAnisetteDeviceID
@@ -138,7 +228,7 @@ public actor AnisetteConfigManager {
         let rawClientInfo = (udClientInfo?.isEmpty == false ? udClientInfo : fileConfig?.clientInfo)
         var resolvedClientInfo = Self.normalizedClientInfo(rawClientInfo)
         if resolvedClientInfo.isEmpty {
-            resolvedClientInfo = Self.normalizedClientInfo(serverClientInfo)
+            resolvedClientInfo = isODA ? detected.clientInfo : Self.normalizedClientInfo(serverClientInfo)
         }
         if resolvedClientInfo.isEmpty {
             resolvedClientInfo = AppConstants.Anisette.defaultClientInfo
@@ -147,24 +237,27 @@ public actor AnisetteConfigManager {
         let rawUserAgent = (udUserAgent?.isEmpty == false ? udUserAgent : fileConfig?.userAgent)?.trimmingCharacters(in: .whitespacesAndNewlines)
         var resolvedUserAgent = rawUserAgent ?? ""
         if resolvedUserAgent.isEmpty {
-            resolvedUserAgent = serverUserAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            resolvedUserAgent = isODA ? detected.userAgent : (serverUserAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
         }
         if resolvedUserAgent.isEmpty {
             resolvedUserAgent = AppConstants.Anisette.defaultUserAgent
         }
 
-        let resolvedDeviceID     = (udDeviceID?.isEmpty == false ? udDeviceID : fileConfig?.customDeviceID)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedLocalUserID  = (udLocalUserID?.isEmpty == false ? udLocalUserID : fileConfig?.customLocalUserID)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedLocale       = (udLocale?.isEmpty == false ? udLocale : fileConfig?.customLocale)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTimeZone     = (udTimeZone?.isEmpty == false ? udTimeZone : fileConfig?.customTimeZone)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedXcode        = (udXcodeVersion?.isEmpty == false ? udXcodeVersion : fileConfig?.customXcodeVersion)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedSerialNumber = (udSerialNumber?.isEmpty == false ? udSerialNumber : fileConfig?.customSerialNumber)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        
+        let rawDeviceID     = (udDeviceID?.isEmpty == false ? udDeviceID : fileConfig?.customDeviceID)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLocalUserID  = (udLocalUserID?.isEmpty == false ? udLocalUserID : fileConfig?.customLocalUserID)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLocale       = (udLocale?.isEmpty == false ? udLocale : fileConfig?.customLocale)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTimeZone     = (udTimeZone?.isEmpty == false ? udTimeZone : fileConfig?.customTimeZone)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedXcode   = (udXcodeVersion?.isEmpty == false ? udXcodeVersion : fileConfig?.customXcodeVersion)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawSerialNumber = (udSerialNumber?.isEmpty == false ? udSerialNumber : fileConfig?.customSerialNumber)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let resolvedDeviceID     = (rawDeviceID?.isEmpty == false) ? rawDeviceID : (isODA ? detected.deviceID : nil)
+        let resolvedLocalUserID  = (rawLocalUserID?.isEmpty == false) ? rawLocalUserID : (isODA ? detected.localUserID : nil)
+        let resolvedLocale       = (rawLocale?.isEmpty == false) ? rawLocale : (isODA ? detected.locale : nil)
+        let resolvedTimeZone     = (rawTimeZone?.isEmpty == false) ? rawTimeZone : (isODA ? detected.timeZone : nil)
+        let resolvedSerialNumber = (rawSerialNumber?.isEmpty == false) ? rawSerialNumber : (isODA ? detected.serialNumber : nil)
+
         let rawRoutingInfo = (udRoutingInfo?.isEmpty == false ? udRoutingInfo : fileConfig?.customRoutingInfo)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var resolvedRoutingInfo  = (rawRoutingInfo?.isEmpty == false ? rawRoutingInfo : serverRoutingInfo?.trimmingCharacters(in: .whitespacesAndNewlines))
-        if resolvedRoutingInfo == nil || resolvedRoutingInfo?.isEmpty == true {
-            resolvedRoutingInfo = "33883392"
-        }
+        let resolvedRoutingInfo = (rawRoutingInfo?.isEmpty == false ? rawRoutingInfo : (isODA ? nil : serverRoutingInfo?.trimmingCharacters(in: .whitespacesAndNewlines)))
 
         return AnisetteConfig(
             clientInfo: resolvedClientInfo,
@@ -179,10 +272,14 @@ public actor AnisetteConfigManager {
         )
     }
 
-    /// Trims whitespaces and sanitizes client info without hardcoding or rejecting valid OS profiles
+    /// Trims whitespaces, collapses accidental newlines, and sanitizes client info without rejecting valid OS profiles
     public static func normalizedClientInfo(_ clientInfo: String?) -> String {
         guard let clientInfo = clientInfo else { return "" }
-        var trimmed = clientInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = clientInfo
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
         if trimmed.isEmpty {
             return ""
         }
@@ -196,17 +293,21 @@ public actor AnisetteConfigManager {
         let config = loadConfig()
         let resolvedDevID = (config.customDeviceID?.isEmpty == false ? config.customDeviceID : nil) ?? resolveDeviceIdentifier().uuidString.uppercased()
         let resolvedLU = (config.customLocalUserID?.isEmpty == false ? config.customLocalUserID : nil) ?? Data(resolvedDevID.utf8).base64EncodedString()
-        let resolvedRinfo = (config.customRoutingInfo?.isEmpty == false ? config.customRoutingInfo : nil) ?? "33883392"
         return AnisetteRequestHeaders().with {
             $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo
             $0.userAgent  = config.userAgent.isEmpty ? AppConstants.Anisette.defaultUserAgent : config.userAgent
             $0.deviceID = resolvedDevID
             $0.localUserID = resolvedLU
-            $0.routingInfo = resolvedRinfo
+            if let rinfo = config.customRoutingInfo, !rinfo.isEmpty { $0.routingInfo = rinfo }
             if let loc = config.customLocale, !loc.isEmpty { $0.locale = loc }
             if let tz = config.customTimeZone, !tz.isEmpty { $0.timeZone = tz }
             if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }
         }
+    }
+
+    public static func sha256HexUpper(_ value: String) -> String {
+        let digest = SHA256.hash(data: Data(value.utf8))
+        return digest.map { String(format: "%02X", $0) }.joined()
     }
 
     public func resolvedXcodeVersion() async -> String {
@@ -298,6 +399,19 @@ public actor AnisetteConfigManager {
         ud.customAnisetteSerialNumber = nil
         ud.customAnisetteRoutingInfo  = nil
         deleteConfigFile()
+
+        if ud.useOnDeviceAnisette {
+            let detected = Self.detectedDeviceProfile()
+            return AnisetteConfig(
+                clientInfo: detected.clientInfo,
+                userAgent: detected.userAgent,
+                customDeviceID: detected.deviceID.isEmpty ? nil : detected.deviceID,
+                customLocalUserID: detected.localUserID.isEmpty ? nil : detected.localUserID,
+                customLocale: detected.locale,
+                customTimeZone: detected.timeZone,
+                customSerialNumber: detected.serialNumber
+            )
+        }
 
         let serverHeaders = loadServerHeaders()
         let serverClientInfo = serverHeaders["client_info"] ?? serverHeaders["clientInfo"] ?? serverHeaders["X-MMe-Client-Info"] ?? serverHeaders["X-Mme-Client-Info"]

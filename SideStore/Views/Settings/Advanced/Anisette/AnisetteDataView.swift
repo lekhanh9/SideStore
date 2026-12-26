@@ -6,7 +6,7 @@
 //
 
 import SwiftUI
-import UniformTypeIdentifi//  AnisetteDataView.swift
+import UniformTypeIdentifiers//  AnisetteDataView.swift
 //  SideStore
 //
 //  Created by Magesh K on 31/7/26.
